@@ -150,7 +150,7 @@ def my_account(m):
            f"📊 استهلاك اليوم: **{count}/{limit}**\n━━━━━━━━━━━━━━")
     bot.send_message(uid, msg, parse_mode="Markdown")
 
-@bot.message_handler(func=lambda m: m.text == "🔍 المحلل الذكي")
+@bot.message_handler(func=lambda m: m.text == "🔍 تحليل العمله")
 def analysis_gate(m):
     uid = str(m.chat.id)
     allowed, current = check_limit(uid)
