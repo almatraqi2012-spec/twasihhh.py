@@ -11,6 +11,10 @@ from flask import Flask
 
 # --- [ الإعدادات الكبرى - بياناتك ثابتة ] ---
 API_TOKEN = os.environ.get('BOT_TOKEN')
+GH_TOKEN = os.environ.get('GH_TOKEN')
+GH_REPO = os.environ.get('GITHUB_REPOSITORY')
+WORKFLOW_FILE = "main.yml"  # تأكد أن هذا يطابق اسم ملف الـ yaml في .github/workflows
+
 OWNER_ID = 6016547718 
 MY_USDT_WALLET = "TLtLuhkU2kkkR1Wz1TtrBTpoNRTNviYpsA"
 OXAPAY_MERCHANT_KEY = "CE8H0F-ISXBD2-RXHALY-KZXUZU" 
@@ -27,7 +31,7 @@ def index():
 def load_db():
     if os.path.exists(DB_FILE):
         try:
-            with open(DB_FILE, 'r') as f: 
+            with open(DB_FILE, 'r', encoding='utf-8') as f: 
                 return json.load(f)
         except: 
             pass
@@ -37,8 +41,8 @@ db = load_db()
 
 def save_db():
     try:
-        with open(DB_FILE, 'w') as f: 
-            json.dump(db, f, indent=4)
+        with open(DB_FILE, 'w', encoding='utf-8') as f: 
+            json.dump(db, f, indent=4, ensure_ascii=False)
     except: 
         pass
 
@@ -46,7 +50,7 @@ def save_db():
 def is_vip(uid):
     uid = str(uid)
     if int(uid) == OWNER_ID: 
-        return True # المالك VIP للأبد
+        return True
     if uid in db["vip_list"]:
         try:
             exp = datetime.datetime.strptime(db["vip_list"][uid], '%Y-%m-%d')
@@ -59,12 +63,11 @@ def is_vip(uid):
             return False
     return False
 
-# --- [ المحرك التحليلي الخبير ] ---
-
 # --- [ المحرك التحليلي الخبير المطور ] ---
 def fetch_expert_analysis(symbol):
     s = symbol.upper().replace("#", "").strip()
-    if not s.endswith("USDT"): s += "USDT"
+    if not s.endswith("USDT"): 
+        s += "USDT"
     endpoints = [
         (f"https://api.binance.com/api/v3/klines?symbol={s}&interval=1h&limit=100", "Binance 🟡"),
         (f"https://api.mexc.com/api/v3/klines?symbol={s}&interval=60m&limit=100", "MEXC 🟢")
@@ -83,24 +86,26 @@ def fetch_expert_analysis(symbol):
                 chart = f"https://www.tradingview.com/chart/?symbol={source.split()[0]}:{s}"
                 msg = (f"🏛 **تقرير رادار القابضة الخبير ({source})**\n━━━━━━━━━━━━━━\n"
                        f"🪙 العملة: #{s}\n📊 الإشارة: **{side}**\n\n"
-                       f"📥 الدخول: `{cp}`\n🎯 الهدف: `{round(tp,4)}`\n🛑 الوقف: `{round(sl,4)}`\n\n"
+                       f"📥 الدخول: `{cp}`\n🎯 الهدف: `{round(tp, 4)}`\n🛑 الوقف: `{round(sl, 4)}`\n\n"
                        f"✅ الحالة: {vol_status}\n━━━━━━━━━━━━━━\n"
                        f"📈 [عرض الشارت المباشر]({chart})")
                 return msg, s
-        except: continue
+        except: 
+            continue
     return None, None
+
 # --- [ نظام العداد الذكي ] ---
 def check_limit(uid):
     uid = str(uid)
     if int(uid) == OWNER_ID: 
-        return True, 0 # المالك لا حدود له
+        return True, 0
     
     today = datetime.datetime.now().strftime('%Y-%m-%d')
     if uid not in db["users"]: 
         db["users"][uid] = {"count": 0, "last_date": today}
     
     u_data = db["users"][uid]
-    if u_data.get("last_date") != today: # تصفير يومي تلقائي
+    if u_data.get("last_date") != today:
         u_data["count"] = 0
         u_data["last_date"] = today
         save_db()
@@ -119,7 +124,7 @@ def main_menu():
 @bot.message_handler(commands=['start'])
 def start_cmd(m):
     uid = str(m.chat.id)
-    check_limit(uid) # لإنشاء بيانات المستخدم
+    check_limit(uid)
     
     welcome_text = """🏛 **مرحباً بك في المحلل الذكي⚡**
 
@@ -150,7 +155,7 @@ def my_account(m):
            f"📊 استهلاك اليوم: **{count}/{limit}**\n━━━━━━━━━━━━━━")
     bot.send_message(uid, msg, parse_mode="Markdown")
 
-@bot.message_handler(func=lambda m: m.text == "🔍 تحليل العمله")
+@bot.message_handler(func=lambda m: m.text in ["🔍 تحليل العمله", "🔍 تحليل العملة"])
 def analysis_gate(m):
     uid = str(m.chat.id)
     allowed, current = check_limit(uid)
@@ -162,7 +167,7 @@ def analysis_gate(m):
 
 def run_analysis(m):
     uid = str(m.chat.id)
-    if m.text in ["🔍 تحليل العملة", "👑 اشتراك VIP", "👤 حسابي"]: 
+    if not m.text or m.text in ["🔍 تحليل العمله", "🔍 تحليل العملة", "👑 اشتراك VIP", "👤 حسابي"]: 
         return
     res, symbol = fetch_expert_analysis(m.text)
     if res:
@@ -178,7 +183,7 @@ def vip_page(m):
     mk = types.InlineKeyboardMarkup(row_width=1)
     mk.add(types.InlineKeyboardButton("⚡ تفعيل تلقائي (OxaPay)", callback_data="pay_auto"),
            types.InlineKeyboardButton("📥 تفعيل يدوي (إرسال إيصال)", callback_data="pay_manual"))
-    bot.send_message(m.chat.id, text, reply_markup=mk)
+    bot.send_message(m.chat.id, text, reply_markup=mk, parse_mode="Markdown")
 
 @bot.callback_query_handler(func=lambda call: True)
 def handle_calls(call):
@@ -186,19 +191,19 @@ def handle_calls(call):
     if call.data == "pay_auto":
         payload = {"merchant": OXAPAY_MERCHANT_KEY, "amount": 50, "currency": "USDT", "description": uid}
         try:
-            r = requests.post("https://api.oxapay.com/merchants/request", json=payload).json()
+            r = requests.post("https://api.oxapay.com/merchants/request", json=payload, timeout=10).json()
             if r.get("result") == 100:
                 bot.send_message(uid, f"🔗 [اضغط هنا للدفع والتفعيل]({r.get('payLink')})", parse_mode="Markdown")
         except: 
             bot.send_message(uid, "⚠️ بوابة الدفع غير مستقرة.")
     elif call.data == "pay_manual":
-        bot.send_message(uid, f"📥 حول **50$ USDT** لـ:\n`{MY_USDT_WALLET}`\nثم أرسل صورة الإيصال.")
+        bot.send_message(uid, f"📥 حول **50$ USDT** لـ:\n`{MY_USDT_WALLET}`\nثم أرسل صورة الإيصال.", parse_mode="Markdown")
     elif call.data.startswith("dragon_"):
         target_id = call.data.split("_")[1]
         exp = (datetime.datetime.now() + datetime.timedelta(days=30)).strftime('%Y-%m-%d')
         db["vip_list"][target_id] = exp
         save_db()
-        bot.send_message(target_id, f"👑 **تم تفعيل VIP بنجاح!**\nصالح حتى: {exp}")
+        bot.send_message(target_id, f"👑 **تم تفعيل VIP بنجاح!**\nصالح حتى: {exp}", parse_mode="Markdown")
         bot.edit_message_caption(chat_id=OWNER_ID, message_id=call.message.message_id, caption=f"✅ تم تفعيل `{target_id}`")
 
 @bot.message_handler(content_types=['photo'])
@@ -211,7 +216,7 @@ def handle_receipt(m):
     bot.send_photo(OWNER_ID, m.photo[-1].file_id, caption=f"🖼 إيصال جديد من `{uid}`", reply_markup=admin_mk)
     bot.send_message(uid, "✅ تم إرسال الإيصال للمراجعة.")
 
-# --- [ محرك التوصيات الـ 6 (إصلاح شامل ومؤمن 100%) ] ---
+# --- [ محرك التوصيات الـ 6 ] ---
 def recommendation_loop():
     print("🚀 محرك التوصيات انطلق مع نظام الحماية الفائق...")
     sent_count = 0
@@ -225,15 +230,10 @@ def recommendation_loop():
             
             if sent_count < 6:
                 response = requests.get("https://api.binance.com/api/v3/ticker/24hr", timeout=15)
-                
-                # 🛑 نظام الحماية: التأكد من أن السيرفر استجاب بنجاح (200)
                 if response.status_code == 200:
                     ticker = response.json()
-                    
-                    # 🛑 نظام الحماية الثاني: التأكد أن النتيجة قائمة عملات (List)
                     if isinstance(ticker, list):
                         top_movers = sorted(ticker, key=lambda x: float(x.get('priceChangePercent', 0)), reverse=True)[:10]
-                        
                         for item in top_movers:
                             res, s = fetch_expert_analysis(item['symbol'])
                             if res:
@@ -245,19 +245,35 @@ def recommendation_loop():
                                     except: 
                                         pass
                                 sent_count += 1
-                                time.sleep(14400) # إرسال توصية كل 4 ساعات لتغطية اليوم
+                                time.sleep(14400)
                                 break
-                    else:
-                        print("⚠️ تحذير: استجابة بايننس ليست قائمة عملات.")
-                else:
-                    print(f"⚠️ فشل الاتصال ببايننس، كود الحالة: {response.status_code}")
-                    
-            time.sleep(600) # فحص كل 10 دقائق
+            time.sleep(600)
         except Exception as e:
             print(f"Error in loop: {e}")
-            time.sleep(60) # انتظر دقيقة في حال حدوث أي خطأ عابر
+            time.sleep(60)
 
-# --- [ تشغيل الخوادم والخدمات بنظام التعدد الهيكلي ] ---
+# --- [ نظام التتابع المستمر في GitHub Actions ] ---
+def auto_restart_watcher():
+    # الانتظار 5 ساعات و 50 دقيقة قبل حد الـ 6 ساعات الإجباري في قيت هاب
+    time.sleep(5 * 3600 + 50 * 60)
+    print("🔄 انتهت الدورة الزمنية، جاري حفظ البيانات وتشغيل النسخة التالية...")
+    save_db()
+    
+    if GH_TOKEN and GH_REPO:
+        url = f"https://api.github.com/repos/{GH_REPO}/actions/workflows/{WORKFLOW_FILE}/dispatches"
+        headers = {
+            "Authorization": f"Bearer {GH_TOKEN}",
+            "Accept": "application/vnd.github.v3+json"
+        }
+        try:
+            r = requests.post(url, headers=headers, json={"ref": "main"}, timeout=15)
+            print(f"📡 استجابة قيت هاب لإعادة التشغيل: {r.status_code}")
+        except Exception as e:
+            print(f"❌ فشل طلب إعادة التشغيل: {e}")
+    
+    os._exit(0)
+
+# --- [ تشغيل الخوادم والخدمات ] ---
 def run_flask():
     port = int(os.environ.get("PORT", 10000))
     print(f"📡 الويب سيرفر يعمل على بورت: {port}")
@@ -270,6 +286,9 @@ if __name__ == "__main__":
     # 2. تشغيل حلقة التوصيات التلقائية في الخلفية
     threading.Thread(target=recommendation_loop, daemon=True).start()
     
-    # 3. تشغيل البوت الأساسي ليبقى حياً داخل جيت هاب أكشنز
-    print("📡 Radar V2000 is LIVE, Active & Connected...")
+    # 3. تشغيل مراقب التتابع التلقائي 24/7 في GitHub Actions
+    threading.Thread(target=auto_restart_watcher, daemon=True).start()
+    
+    # 4. تشغيل البوت الأساسي
+    print("📡 Radar V2000 is LIVE, Active & Connected 24/7...")
     bot.infinity_polling(timeout=60, long_polling_timeout=30)
