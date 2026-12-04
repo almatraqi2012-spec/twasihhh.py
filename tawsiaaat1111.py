@@ -6,6 +6,7 @@ import os
 import threading
 import datetime
 import pandas as pd
+import numpy as np
 from telebot import types
 from flask import Flask
 
@@ -13,7 +14,7 @@ from flask import Flask
 API_TOKEN = os.environ.get('BOT_TOKEN')
 GH_TOKEN = os.environ.get('GH_TOKEN')
 GH_REPO = os.environ.get('GITHUB_REPOSITORY')
-WORKFLOW_FILE = "main.yml"  # تأكد أن هذا يطابق اسم ملف الـ yaml في .github/workflows
+WORKFLOW_FILE = "main.yml"  # تأكد أن الاسم يطابق ملف الـ yaml في .github/workflows
 
 OWNER_ID = 6016547718 
 MY_USDT_WALLET = "TLtLuhkU2kkkR1Wz1TtrBTpoNRTNviYpsA"
@@ -25,7 +26,7 @@ app = Flask(__name__)
 
 @app.route('/')
 def index(): 
-    return "Radar System is Online & Active 🚀"
+    return "Radar Pro Engine is Online & Active 🚀"
 
 # --- [ نظام قاعدة البيانات المطور ] ---
 def load_db():
@@ -63,32 +64,103 @@ def is_vip(uid):
             return False
     return False
 
-# --- [ المحرك التحليلي الخبير المطور ] ---
-def fetch_expert_analysis(symbol):
+# --- [ المحرك التحليلي الخبير المطور (RSI + EMA + ATR) ] ---
+def fetch_expert_analysis(symbol, min_score=0):
     s = symbol.upper().replace("#", "").strip()
     if not s.endswith("USDT"): 
         s += "USDT"
     endpoints = [
-        (f"https://api.binance.com/api/v3/klines?symbol={s}&interval=1h&limit=100", "Binance 🟡"),
-        (f"https://api.mexc.com/api/v3/klines?symbol={s}&interval=60m&limit=100", "MEXC 🟢")
+        (f"https://api.binance.com/api/v3/klines?symbol={s}&interval=1h&limit=120", "Binance 🟡"),
+        (f"https://api.mexc.com/api/v3/klines?symbol={s}&interval=60m&limit=120", "MEXC 🟢")
     ]
     for url, source in endpoints:
         try:
             r = requests.get(url, timeout=10)
             if r.status_code == 200:
                 df = pd.DataFrame(r.json()).astype(float)
-                cp = df[4].iloc[-1]
-                ema20 = df[4].ewm(span=20).mean().iloc[-1]
-                vol_status = "انفجار سيولة 🔥" if df[5].iloc[-1] > df[5].rolling(20).mean().iloc[-1] * 1.5 else "سيولة مستقرة ⚖️"
-                side = "LONG 🚀" if cp > ema20 else "SHORT 📉"
-                tp = cp * 1.03 if side == "LONG 🚀" else cp * 0.97
-                sl = df[3].iloc[-10:].min() * 0.985 if side == "LONG 🚀" else df[2].iloc[-10:].max() * 1.015
+                close = df[4]
+                high = df[2]
+                low = df[3]
+                vol = df[5]
+                
+                cp = close.iloc[-1]
+                
+                # 1. المتوسطات الأسية للاتجاه
+                ema20 = close.ewm(span=20, adjust=False).mean().iloc[-1]
+                ema50 = close.ewm(span=50, adjust=False).mean().iloc[-1]
+                
+                # 2. حساب مؤشر القوة النسبية RSI (14)
+                delta = close.diff()
+                gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
+                loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
+                rs = gain / loss.replace(0, np.nan)
+                rsi = (100 - (100 / (1 + rs))).iloc[-1]
+                if pd.isna(rsi):
+                    rsi = 50.0
+                
+                # 3. حساب مؤشر التذبذب ATR (14) للأهداف والوقف الذكي
+                tr1 = high - low
+                tr2 = (high - close.shift()).abs()
+                tr3 = (low - close.shift()).abs()
+                tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
+                atr = tr.rolling(14).mean().iloc[-1]
+                
+                # 4. تحليل السيولة
+                vol_avg = vol.rolling(20).mean().iloc[-1]
+                vol_ratio = vol.iloc[-1] / vol_avg if vol_avg > 0 else 1.0
+                vol_status = "انفجار سيولة قوي 🔥" if vol_ratio > 1.5 else ("سيولة نشطة ⚡" if vol_ratio > 1.1 else "سيولة مستقرة ⚖️")
+                
+                # 5. نظام التقييم وتحديد الإشارة (Score System)
+                score = 50
+                if cp > ema20:
+                    side = "LONG 🚀"
+                    if ema20 > ema50: score += 20
+                    if 45 <= rsi <= 68: score += 15
+                    elif rsi > 72: score -= 20  # تحذير تشبع شرائي
+                    if vol_ratio > 1.2: score += 15
+                    
+                    tp1 = cp + (atr * 1.5)
+                    tp2 = cp + (atr * 2.8)
+                    sl = min(low.iloc[-10:].min(), cp - (atr * 1.3))
+                else:
+                    side = "SHORT 📉"
+                    if ema20 < ema50: score += 20
+                    if 32 <= rsi <= 55: score += 15
+                    elif rsi < 28: score -= 20  # تحذير تشبع بيعي
+                    if vol_ratio > 1.2: score += 15
+                    
+                    tp1 = cp - (atr * 1.5)
+                    tp2 = cp - (atr * 2.8)
+                    sl = max(high.iloc[-10:].max(), cp + (atr * 1.3))
+                
+                score = max(40, min(98, score))
+                
+                # فلتر الجودة للتوصيات التلقائية
+                if score < min_score:
+                    return None, None
+                
+                # تنسيق الأرقام بدقة مناسبة لسعر العملة
+                decimals = 6 if cp < 0.01 else (4 if cp < 10 else 2)
+                
+                # ملاحظة فنية ذكية حسب RSI
+                if rsi > 72 and "LONG" in side:
+                    note = "⚠️ تشبع شرائي (RSI مرتفع) - ادخل بحذر"
+                elif rsi < 28 and "SHORT" in side:
+                    note = "⚠️ تشبع بيعي (RSI منخفض) - احتمال ارتداد"
+                else:
+                    note = "✅ توافق فني ممتاز مع الزخم والاتجاه"
+
                 chart = f"https://www.tradingview.com/chart/?symbol={source.split()[0]}:{s}"
-                msg = (f"🏛 **تقرير رادار القابضة الخبير ({source})**\n━━━━━━━━━━━━━━\n"
-                       f"🪙 العملة: #{s}\n📊 الإشارة: **{side}**\n\n"
-                       f"📥 الدخول: `{cp}`\n🎯 الهدف: `{round(tp, 4)}`\n🛑 الوقف: `{round(sl, 4)}`\n\n"
-                       f"✅ الحالة: {vol_status}\n━━━━━━━━━━━━━━\n"
-                       f"📈 [عرض الشارت المباشر]({chart})")
+                msg = (f"🏛 **تقرير رادار القابضة المتطور ({source})**\n━━━━━━━━━━━━━━\n"
+                       f"🪙 العملة: #{s}\n"
+                       f"📊 الإشارة: **{side}** | القوة: **{score}%**\n\n"
+                       f"📥 الدخول: `{round(cp, decimals)}`\n"
+                       f"🎯 هدف أول: `{round(tp1, decimals)}`\n"
+                       f"🎯 هدف ثاني: `{round(tp2, decimals)}`\n"
+                       f"🛑 الوقف: `{round(sl, decimals)}`\n\n"
+                       f"📈 مؤشر RSI: `{round(rsi, 1)}` | {vol_status}\n"
+                       f"💡 التقييم: {note}\n━━━━━━━━━━━━━━\n"
+                       f"📊 [عرض الشارت المباشر]({chart})")
                 return msg, s
         except: 
             continue
@@ -118,7 +190,7 @@ def check_limit(uid):
 # --- [ الواجهات ] ---
 def main_menu():
     m = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
-    m.add("🔍 تحليل العمله", "👑 اشتراك VIP", "👤 حسابي")
+    m.add("🔍 المحلل الذكي", "👑 اشتراك VIP", "👤 حسابي")
     return m
 
 @bot.message_handler(commands=['start'])
@@ -133,8 +205,8 @@ def start_cmd(m):
 🟢 منصة **MEXC** (إم إي إكس سي)
 
 **ماذا يقدم لك الرادار؟**
-🎯 تحليل فني دقيق لكل العملات الرقمية.
-🔍 رادار لاقتناص السيولة وتقاطعات المؤشرات.
+🎯 تحليل فني متقدم (EMA + RSI + ATR).
+🔍 رادار لاقتناص السيولة والأهداف الذكية.
 🚫 **تنبيه:** النظام لا يدعم أسواق الفوركس أو الأسهم حالياً.
 
 **أقوى بوت تحليل وتوصيات في خدمتك! 🚀**"""
@@ -155,7 +227,7 @@ def my_account(m):
            f"📊 استهلاك اليوم: **{count}/{limit}**\n━━━━━━━━━━━━━━")
     bot.send_message(uid, msg, parse_mode="Markdown")
 
-@bot.message_handler(func=lambda m: m.text in ["🔍 تحليل العمله", "🔍 تحليل العملة"])
+@bot.message_handler(func=lambda m: m.text in ["🔍 المحلل الذكي", "🔍 تحليل العمله", "🔍 تحليل العملة"])
 def analysis_gate(m):
     uid = str(m.chat.id)
     allowed, current = check_limit(uid)
@@ -167,9 +239,9 @@ def analysis_gate(m):
 
 def run_analysis(m):
     uid = str(m.chat.id)
-    if not m.text or m.text in ["🔍 تحليل العمله", "🔍 تحليل العملة", "👑 اشتراك VIP", "👤 حسابي"]: 
+    if not m.text or m.text in ["🔍 المحلل الذكي", "🔍 تحليل العمله", "🔍 تحليل العملة", "👑 اشتراك VIP", "👤 حسابي"]: 
         return
-    res, symbol = fetch_expert_analysis(m.text)
+    res, symbol = fetch_expert_analysis(m.text, min_score=0)
     if res:
         bot.send_message(uid, res, parse_mode="Markdown")
         db["users"][uid]["count"] += 1
@@ -179,7 +251,7 @@ def run_analysis(m):
 
 @bot.message_handler(func=lambda m: m.text == "👑 اشتراك VIP")
 def vip_page(m):
-    text = "💎 **عضوية رادار VIP (50$)**\n\n✅ 6 تحليلات خبيرة يومياً.\n✅ توصيات آلية (Binance + MEXC) تصلك فوراً."
+    text = "💎 **عضوية رادار VIP (50$)**\n\n✅ 6 تحليلات خبيرة يومياً.\n✅ توصيات آلية عالية الدقة (Binance + MEXC) تصلك فوراً."
     mk = types.InlineKeyboardMarkup(row_width=1)
     mk.add(types.InlineKeyboardButton("⚡ تفعيل تلقائي (OxaPay)", callback_data="pay_auto"),
            types.InlineKeyboardButton("📥 تفعيل يدوي (إرسال إيصال)", callback_data="pay_manual"))
@@ -216,9 +288,9 @@ def handle_receipt(m):
     bot.send_photo(OWNER_ID, m.photo[-1].file_id, caption=f"🖼 إيصال جديد من `{uid}`", reply_markup=admin_mk)
     bot.send_message(uid, "✅ تم إرسال الإيصال للمراجعة.")
 
-# --- [ محرك التوصيات الـ 6 ] ---
+# --- [ محرك التوصيات الـ 6 الفائقة (يرسل فقط الصفقات بقوة 80% فأعلى) ] ---
 def recommendation_loop():
-    print("🚀 محرك التوصيات انطلق مع نظام الحماية الفائق...")
+    print("🚀 محرك التوصيات المطور انطلق...")
     sent_count = 0
     last_reset = datetime.datetime.now().day
     while True:
@@ -233,15 +305,22 @@ def recommendation_loop():
                 if response.status_code == 200:
                     ticker = response.json()
                     if isinstance(ticker, list):
-                        top_movers = sorted(ticker, key=lambda x: float(x.get('priceChangePercent', 0)), reverse=True)[:10]
+                        # فلترة أزواج USDT فقط واستبعاد العملات المستقرة
+                        usdt_pairs = [
+                            x for x in ticker 
+                            if x['symbol'].endswith('USDT') 
+                            and not any(st in x['symbol'] for st in ['USDC', 'FDUSD', 'TUSD', 'USDP', 'DAI'])
+                        ]
+                        top_movers = sorted(usdt_pairs, key=lambda x: float(x.get('priceChangePercent', 0)), reverse=True)[:15]
                         for item in top_movers:
-                            res, s = fetch_expert_analysis(item['symbol'])
+                            # يشترط قوة إشارة 80% على الأقل لإرسال التوصية التلقائية
+                            res, s = fetch_expert_analysis(item['symbol'], min_score=80)
                             if res:
                                 vips = [u for u in db["vip_list"] if is_vip(u)]
                                 vips.append(str(OWNER_ID))
                                 for v_id in set(vips):
                                     try: 
-                                        bot.send_message(v_id, f"💎 **توصية VIP حقيقية ({sent_count+1}/6)**\n" + res, parse_mode="Markdown")
+                                        bot.send_message(v_id, f"💎 **توصية VIP مفلترة ({sent_count+1}/6)**\n" + res, parse_mode="Markdown")
                                     except: 
                                         pass
                                 sent_count += 1
@@ -254,7 +333,6 @@ def recommendation_loop():
 
 # --- [ نظام التتابع المستمر في GitHub Actions ] ---
 def auto_restart_watcher():
-    # الانتظار 5 ساعات و 50 دقيقة قبل حد الـ 6 ساعات الإجباري في قيت هاب
     time.sleep(5 * 3600 + 50 * 60)
     print("🔄 انتهت الدورة الزمنية، جاري حفظ البيانات وتشغيل النسخة التالية...")
     save_db()
@@ -280,15 +358,9 @@ def run_flask():
     app.run(host='0.0.0.0', port=port)
 
 if __name__ == "__main__":
-    # 1. تشغيل سيرفر ويب Flask في الخلفية
     threading.Thread(target=run_flask, daemon=True).start()
-    
-    # 2. تشغيل حلقة التوصيات التلقائية في الخلفية
     threading.Thread(target=recommendation_loop, daemon=True).start()
-    
-    # 3. تشغيل مراقب التتابع التلقائي 24/7 في GitHub Actions
     threading.Thread(target=auto_restart_watcher, daemon=True).start()
     
-    # 4. تشغيل البوت الأساسي
-    print("📡 Radar V2000 is LIVE, Active & Connected 24/7...")
+    print("📡 Radar V2000 Pro is LIVE, Active & Connected 24/7...")
     bot.infinity_polling(timeout=60, long_polling_timeout=30)
