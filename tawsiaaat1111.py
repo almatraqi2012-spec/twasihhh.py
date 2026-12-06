@@ -64,105 +64,161 @@ def is_vip(uid):
             return False
     return False
 
-# --- [ المحرك التحليلي الخبير المطور (RSI + EMA + ATR) ] ---
+# --- [ المحرك التحليلي: فريم 4h + MACD + RSI + قمم وقيعان + عائد 1:2 ] ---
 def fetch_expert_analysis(symbol, min_score=0):
     s = symbol.upper().replace("#", "").strip()
-    if not s.endswith("USDT"): 
+    if not s.endswith("USDT"):
         s += "USDT"
-    endpoints = [
+
+    endpoints_1h = [
         (f"https://api.binance.com/api/v3/klines?symbol={s}&interval=1h&limit=120", "Binance 🟡"),
         (f"https://api.mexc.com/api/v3/klines?symbol={s}&interval=60m&limit=120", "MEXC 🟢")
     ]
-    for url, source in endpoints:
-        try:
-            r = requests.get(url, timeout=10)
-            if r.status_code == 200:
-                df = pd.DataFrame(r.json()).astype(float)
-                close = df[4]
-                high = df[2]
-                low = df[3]
-                vol = df[5]
-                
-                cp = close.iloc[-1]
-                
-                # 1. المتوسطات الأسية للاتجاه
-                ema20 = close.ewm(span=20, adjust=False).mean().iloc[-1]
-                ema50 = close.ewm(span=50, adjust=False).mean().iloc[-1]
-                
-                # 2. حساب مؤشر القوة النسبية RSI (14)
-                delta = close.diff()
-                gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
-                loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
-                rs = gain / loss.replace(0, np.nan)
-                rsi = (100 - (100 / (1 + rs))).iloc[-1]
-                if pd.isna(rsi):
-                    rsi = 50.0
-                
-                # 3. حساب مؤشر التذبذب ATR (14) للأهداف والوقف الذكي
-                tr1 = high - low
-                tr2 = (high - close.shift()).abs()
-                tr3 = (low - close.shift()).abs()
-                tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
-                atr = tr.rolling(14).mean().iloc[-1]
-                
-                # 4. تحليل السيولة
-                vol_avg = vol.rolling(20).mean().iloc[-1]
-                vol_ratio = vol.iloc[-1] / vol_avg if vol_avg > 0 else 1.0
-                vol_status = "انفجار سيولة قوي 🔥" if vol_ratio > 1.5 else ("سيولة نشطة ⚡" if vol_ratio > 1.1 else "سيولة مستقرة ⚖️")
-                
-                # 5. نظام التقييم وتحديد الإشارة (Score System)
-                score = 50
-                if cp > ema20:
-                    side = "LONG 🚀"
-                    if ema20 > ema50: score += 20
-                    if 45 <= rsi <= 68: score += 15
-                    elif rsi > 72: score -= 20  # تحذير تشبع شرائي
-                    if vol_ratio > 1.2: score += 15
-                    
-                    tp1 = cp + (atr * 1.5)
-                    tp2 = cp + (atr * 2.8)
-                    sl = min(low.iloc[-10:].min(), cp - (atr * 1.3))
-                else:
-                    side = "SHORT 📉"
-                    if ema20 < ema50: score += 20
-                    if 32 <= rsi <= 55: score += 15
-                    elif rsi < 28: score -= 20  # تحذير تشبع بيعي
-                    if vol_ratio > 1.2: score += 15
-                    
-                    tp1 = cp - (atr * 1.5)
-                    tp2 = cp - (atr * 2.8)
-                    sl = max(high.iloc[-10:].max(), cp + (atr * 1.3))
-                
-                score = max(40, min(98, score))
-                
-                # فلتر الجودة للتوصيات التلقائية
-                if score < min_score:
-                    return None, None
-                
-                # تنسيق الأرقام بدقة مناسبة لسعر العملة
-                decimals = 6 if cp < 0.01 else (4 if cp < 10 else 2)
-                
-                # ملاحظة فنية ذكية حسب RSI
-                if rsi > 72 and "LONG" in side:
-                    note = "⚠️ تشبع شرائي (RSI مرتفع) - ادخل بحذر"
-                elif rsi < 28 and "SHORT" in side:
-                    note = "⚠️ تشبع بيعي (RSI منخفض) - احتمال ارتداد"
-                else:
-                    note = "✅ توافق فني ممتاز مع الزخم والاتجاه"
+    endpoints_4h = [
+        (f"https://api.binance.com/api/v3/klines?symbol={s}&interval=4h&limit=220", "Binance 🟡"),
+        (f"https://api.mexc.com/api/v3/klines?symbol={s}&interval=240m&limit=220", "MEXC 🟢")
+    ]
 
-                chart = f"https://www.tradingview.com/chart/?symbol={source.split()[0]}:{s}"
-                msg = (f"🏛 **تقرير رادار القابضة المتطور ({source})**\n━━━━━━━━━━━━━━\n"
-                       f"🪙 العملة: #{s}\n"
-                       f"📊 الإشارة: **{side}** | القوة: **{score}%**\n\n"
-                       f"📥 الدخول: `{round(cp, decimals)}`\n"
-                       f"🎯 هدف أول: `{round(tp1, decimals)}`\n"
-                       f"🎯 هدف ثاني: `{round(tp2, decimals)}`\n"
-                       f"🛑 الوقف: `{round(sl, decimals)}`\n\n"
-                       f"📈 مؤشر RSI: `{round(rsi, 1)}` | {vol_status}\n"
-                       f"💡 التقييم: {note}\n━━━━━━━━━━━━━━\n"
-                       f"📊 [عرض الشارت المباشر]({chart})")
-                return msg, s
-        except: 
+    for (url_1h, source), (url_4h, _) in zip(endpoints_1h, endpoints_4h):
+        try:
+            r1 = requests.get(url_1h, timeout=10)
+            r4 = requests.get(url_4h, timeout=10)
+            if r1.status_code != 200 or r4.status_code != 200:
+                continue
+
+            df1 = pd.DataFrame(r1.json()).astype(float)
+            df4 = pd.DataFrame(r4.json()).astype(float)
+
+            c1, h1, l1, v1 = df1[4], df1[2], df1[3], df1[5]
+            c4 = df4[4]
+
+            cp = c1.iloc[-1]
+            ema200_4h = c4.ewm(span=200, adjust=False).mean().iloc[-1]
+            ema50_1h = c1.ewm(span=50, adjust=False).mean().iloc[-1]
+
+            # 1. حساب مؤشر RSI (14) بطريقة Wilder (EWM)
+            delta = c1.diff()
+            gain = delta.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
+            loss = (-delta.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()
+            rs = gain / loss.replace(0, np.nan)
+            rsi = (100 - (100 / (1 + rs))).iloc[-1]
+            if pd.isna(rsi):
+                rsi = 50.0
+
+            # 2. حساب مؤشر MACD (12, 26, 9)
+            ema12 = c1.ewm(span=12, adjust=False).mean()
+            ema26 = c1.ewm(span=26, adjust=False).mean()
+            macd_line = ema12 - ema26
+            signal_line = macd_line.ewm(span=9, adjust=False).mean()
+            macd_val = macd_line.iloc[-1]
+            signal_val = signal_line.iloc[-1]
+            macd_bullish = macd_val > signal_val
+            macd_text = "إيجابي 📈" if macd_bullish else "سلبي 📉"
+
+            # 3. حساب مؤشر ATR (14) على فريم الساعة
+            tr = pd.concat([
+                h1 - l1,
+                (h1 - c1.shift()).abs(),
+                (l1 - c1.shift()).abs()
+            ], axis=1).max(axis=1)
+            atr = tr.rolling(14).mean().iloc[-1]
+            if pd.isna(atr) or atr <= 0:
+                continue
+
+            # 4. مناطق الدعم والمقاومة لآخر 25 شمعة ساعة
+            recent_low = l1.iloc[-25:-1].min()
+            recent_high = h1.iloc[-25:-1].max()
+
+            # 5. السيولة
+            vol_avg = v1.rolling(20).mean().iloc[-1]
+            vol_ratio = v1.iloc[-1] / vol_avg if vol_avg > 0 else 1.0
+            vol_status = "سيولة مرتفعة 🔥" if vol_ratio > 1.3 else "سيولة معتدلة ⚖️"
+
+            # تحديد الاتجاه الأساسي وحساب التوافق
+            trend_4h_up = cp >= ema200_4h
+            score = 50
+
+            if trend_4h_up:
+                side = "LONG 🚀"
+                if cp >= ema50_1h:
+                    score += 10
+                if macd_bullish:
+                    score += 15
+                else:
+                    score -= 10
+                if rsi < 65:
+                    score += 15
+                else:
+                    score -= 15
+                if vol_ratio > 1.2:
+                    score += 10
+
+                sl = min(recent_low * 0.997, cp - (atr * 1.8))
+                risk = cp - sl
+                if risk <= 0:
+                    risk = atr * 1.5
+                    sl = cp - risk
+
+                tp1 = cp + (risk * 1.5)
+                tp2 = max(recent_high, cp + (risk * 2.5))
+
+                if rsi > 65:
+                    note = "تجنب المطاردة - RSI مرتفع"
+                elif not macd_bullish:
+                    note = "اتجاه 4H صاعد لكن MACD يظهر تهدئة"
+                else:
+                    note = "توافق جيد مع اتجاه 4H وزخم MACD"
+            else:
+                side = "SHORT 📉"
+                if cp <= ema50_1h:
+                    score += 10
+                if not macd_bullish:
+                    score += 15
+                else:
+                    score -= 10
+                if rsi > 35:
+                    score += 15
+                else:
+                    score -= 15
+                if vol_ratio > 1.2:
+                    score += 10
+
+                sl = max(recent_high * 1.003, cp + (atr * 1.8))
+                risk = sl - cp
+                if risk <= 0:
+                    risk = atr * 1.5
+                    sl = cp + risk
+
+                tp1 = cp - (risk * 1.5)
+                tp2 = min(recent_low, cp - (risk * 2.5))
+
+                if rsi < 35:
+                    note = "تجنب البيع في قاع - RSI منخفض"
+                elif macd_bullish:
+                    note = "اتجاه 4H هابط لكن MACD يظهر ارتداداً"
+                else:
+                    note = "توافق جيد مع اتجاه 4H وزخم MACD"
+
+            score = max(35, min(95, score))
+            if score < min_score:
+                return None, None
+
+            decimals = 6 if cp < 0.01 else (4 if cp < 10 else 2)
+            chart = f"https://www.tradingview.com/chart/?symbol={source.split()[0]}:{s}"
+
+            msg = (f"🏛 **تقرير رادار القابضة (4H + 1H)**\n━━━━━━━━━━━━━━\n"
+                   f"🪙 العملة: #{s}\n"
+                   f"📊 الإشارة: **{side}** | التوافق: **{score}%**\n\n"
+                   f"📥 الدخول: `{round(cp, decimals)}`\n"
+                   f"🎯 هدف أول: `{round(tp1, decimals)}`\n"
+                   f"🎯 هدف ثاني: `{round(tp2, decimals)}`\n"
+                   f"🛑 الوقف: `{round(sl, decimals)}`\n\n"
+                   f"📈 RSI: `{round(rsi, 1)}` | MACD: `{macd_text}`\n"
+                   f"💧 السيولة: {vol_status}\n"
+                   f"💡 ملاحظة: {note}\n━━━━━━━━━━━━━━\n"
+                   f"📊 [عرض الشارت المباشر]({chart})")
+            return msg, s
+        except:
             continue
     return None, None
 
