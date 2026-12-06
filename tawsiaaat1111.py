@@ -64,9 +64,11 @@ def is_vip(uid):
             return False
     return False
 
-# --- [ المحرك التحليلي: فريم 4h + MACD + RSI + قمم وقيعان + عائد 1:2 ] ---
+# --- [ المحرك التحليلي: فريم 4h + MACD + RSI + قمم وقيعان (بصيغة التداول بذكاء) ] ---
 def fetch_expert_analysis(symbol, min_score=0):
     s = symbol.upper().replace("#", "").strip()
+    if not s:
+        return None, None
     if not s.endswith("USDT"):
         s += "USDT"
 
@@ -75,44 +77,58 @@ def fetch_expert_analysis(symbol, min_score=0):
         (f"https://api.mexc.com/api/v3/klines?symbol={s}&interval=60m&limit=120", "MEXC 🟢")
     ]
     endpoints_4h = [
-        (f"https://api.binance.com/api/v3/klines?symbol={s}&interval=4h&limit=220", "Binance 🟡"),
-        (f"https://api.mexc.com/api/v3/klines?symbol={s}&interval=240m&limit=220", "MEXC 🟢")
+        (f"https://api.binance.com/api/v3/klines?symbol={s}&interval=4h&limit=210", "Binance 🟡"),
+        (f"https://api.mexc.com/api/v3/klines?symbol={s}&interval=240m&limit=210", "MEXC 🟢")
     ]
 
-    for (url_1h, source), (url_4h, _) in zip(endpoints_1h, endpoints_4h):
+    for idx, (url_1h, source) in enumerate(endpoints_1h):
         try:
-            r1 = requests.get(url_1h, timeout=10)
-            r4 = requests.get(url_4h, timeout=10)
-            if r1.status_code != 200 or r4.status_code != 200:
+            r1 = requests.get(url_1h, timeout=12)
+            if r1.status_code != 200:
+                print(f"[1H fail {source} {s}]: status={r1.status_code}")
                 continue
 
-            df1 = pd.DataFrame(r1.json()).astype(float)
-            df4 = pd.DataFrame(r4.json()).astype(float)
+            raw1 = r1.json()
+            if not isinstance(raw1, list) or len(raw1) < 30:
+                continue
 
+            df1 = pd.DataFrame(raw1).iloc[:, :6].astype(float)
             c1, h1, l1, v1 = df1[4], df1[2], df1[3], df1[5]
-            c4 = df4[4]
+            cp = float(c1.iloc[-1])
 
-            cp = c1.iloc[-1]
-            ema200_4h = c4.ewm(span=200, adjust=False).mean().iloc[-1]
-            ema50_1h = c1.ewm(span=50, adjust=False).mean().iloc[-1]
+            # محاولة جلب بيانات 4H لنفس المنصة كفلتر إضافي للاتجاه
+            trend_4h_up = None
+            try:
+                url_4h, _ = endpoints_4h[idx]
+                r4 = requests.get(url_4h, timeout=12)
+                if r4.status_code == 200:
+                    raw4 = r4.json()
+                    if isinstance(raw4, list) and len(raw4) >= 50:
+                        df4 = pd.DataFrame(raw4).iloc[:, :6].astype(float)
+                        c4 = df4[4]
+                        span_4h = 200 if len(c4) >= 200 else 50
+                        ema_4h = float(c4.ewm(span=span_4h, adjust=False).mean().iloc[-1])
+                        trend_4h_up = cp >= ema_4h
+            except Exception as e4:
+                print(f"[4H optional warning {source} {s}]: {e4}")
+
+            ema20_1h = float(c1.ewm(span=20, adjust=False).mean().iloc[-1])
+            ema50_1h = float(c1.ewm(span=50, adjust=False).mean().iloc[-1])
 
             # 1. حساب مؤشر RSI (14) بطريقة Wilder (EWM)
             delta = c1.diff()
             gain = delta.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
             loss = (-delta.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()
             rs = gain / loss.replace(0, np.nan)
-            rsi = (100 - (100 / (1 + rs))).iloc[-1]
-            if pd.isna(rsi):
-                rsi = 50.0
+            rsi_series = 100 - (100 / (1 + rs))
+            rsi = float(rsi_series.iloc[-1]) if not pd.isna(rsi_series.iloc[-1]) else 50.0
 
             # 2. حساب مؤشر MACD (12, 26, 9)
             ema12 = c1.ewm(span=12, adjust=False).mean()
             ema26 = c1.ewm(span=26, adjust=False).mean()
             macd_line = ema12 - ema26
             signal_line = macd_line.ewm(span=9, adjust=False).mean()
-            macd_val = macd_line.iloc[-1]
-            signal_val = signal_line.iloc[-1]
-            macd_bullish = macd_val > signal_val
+            macd_bullish = bool(macd_line.iloc[-1] > signal_line.iloc[-1])
             macd_text = "إيجابي 📈" if macd_bullish else "سلبي 📉"
 
             # 3. حساب مؤشر ATR (14) على فريم الساعة
@@ -121,25 +137,29 @@ def fetch_expert_analysis(symbol, min_score=0):
                 (h1 - c1.shift()).abs(),
                 (l1 - c1.shift()).abs()
             ], axis=1).max(axis=1)
-            atr = tr.rolling(14).mean().iloc[-1]
-            if pd.isna(atr) or atr <= 0:
-                continue
+            atr_val = tr.rolling(14).mean().iloc[-1]
+            atr = float(atr_val) if (not pd.isna(atr_val) and atr_val > 0) else max(cp * 0.01, 1e-8)
 
             # 4. مناطق الدعم والمقاومة لآخر 25 شمعة ساعة
-            recent_low = l1.iloc[-25:-1].min()
-            recent_high = h1.iloc[-25:-1].max()
+            recent_low = float(l1.iloc[-25:-1].min()) if len(l1) > 25 else float(l1.min())
+            recent_high = float(h1.iloc[-25:-1].max()) if len(h1) > 25 else float(h1.max())
 
             # 5. السيولة
-            vol_avg = v1.rolling(20).mean().iloc[-1]
-            vol_ratio = v1.iloc[-1] / vol_avg if vol_avg > 0 else 1.0
+            vol_avg = float(v1.rolling(20).mean().iloc[-1])
+            vol_ratio = float(v1.iloc[-1]) / vol_avg if vol_avg > 0 else 1.0
             vol_status = "سيولة مرتفعة 🔥" if vol_ratio > 1.3 else "سيولة معتدلة ⚖️"
 
             # تحديد الاتجاه الأساسي وحساب التوافق
-            trend_4h_up = cp >= ema200_4h
-            score = 50
+            if trend_4h_up is not None:
+                is_long = trend_4h_up
+            else:
+                is_long = cp >= ema50_1h
 
-            if trend_4h_up:
+            score = 50
+            if is_long:
                 side = "LONG 🚀"
+                if cp >= ema20_1h:
+                    score += 10
                 if cp >= ema50_1h:
                     score += 10
                 if macd_bullish:
@@ -165,11 +185,13 @@ def fetch_expert_analysis(symbol, min_score=0):
                 if rsi > 65:
                     note = "تجنب المطاردة - RSI مرتفع"
                 elif not macd_bullish:
-                    note = "اتجاه 4H صاعد لكن MACD يظهر تهدئة"
+                    note = "الاتجاه صاعد لكن MACD يظهر تهدئة"
                 else:
-                    note = "توافق جيد مع اتجاه 4H وزخم MACD"
+                    note = "توافق جيد مع الاتجاه وزخم MACD"
             else:
                 side = "SHORT 📉"
+                if cp <= ema20_1h:
+                    score += 10
                 if cp <= ema50_1h:
                     score += 10
                 if not macd_bullish:
@@ -195,9 +217,9 @@ def fetch_expert_analysis(symbol, min_score=0):
                 if rsi < 35:
                     note = "تجنب البيع في قاع - RSI منخفض"
                 elif macd_bullish:
-                    note = "اتجاه 4H هابط لكن MACD يظهر ارتداداً"
+                    note = "الاتجاه هابط لكن MACD يظهر ارتداداً"
                 else:
-                    note = "توافق جيد مع اتجاه 4H وزخم MACD"
+                    note = "توافق جيد مع الاتجاه وزخم MACD"
 
             score = max(35, min(95, score))
             if score < min_score:
@@ -206,7 +228,7 @@ def fetch_expert_analysis(symbol, min_score=0):
             decimals = 6 if cp < 0.01 else (4 if cp < 10 else 2)
             chart = f"https://www.tradingview.com/chart/?symbol={source.split()[0]}:{s}"
 
-            msg = (f"🏛 **تقرير رادار القابضة (4H + 1H)**\n━━━━━━━━━━━━━━\n"
+            msg = (f"📉التداول بذكاء 📈 ({source})\n━━━━━━━━━━━━━━\n"
                    f"🪙 العملة: #{s}\n"
                    f"📊 الإشارة: **{side}** | التوافق: **{score}%**\n\n"
                    f"📥 الدخول: `{round(cp, decimals)}`\n"
@@ -218,7 +240,8 @@ def fetch_expert_analysis(symbol, min_score=0):
                    f"💡 ملاحظة: {note}\n━━━━━━━━━━━━━━\n"
                    f"📊 [عرض الشارت المباشر]({chart})")
             return msg, s
-        except:
+        except Exception as e:
+            print(f"[Error in fetch_expert_analysis {source} {s}]: {e}")
             continue
     return None, None
 
