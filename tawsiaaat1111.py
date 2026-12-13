@@ -16,25 +16,25 @@ GH_TOKEN = os.environ.get('GH_TOKEN')
 GH_REPO = os.environ.get('GITHUB_REPOSITORY')
 WORKFLOW_FILE = "main.yml"  # تأكد أن الاسم يطابق ملف الـ yaml في .github/workflows
 
-OWNER_ID = 6016547718 
+OWNER_ID = 6016547718
 MY_USDT_WALLET = "TLtLuhkU2kkkR1Wz1TtrBTpoNRTNviYpsA"
-OXAPAY_MERCHANT_KEY = "CE8H0F-ISXBD2-RXHALY-KZXUZU" 
+OXAPAY_MERCHANT_KEY = "CE8H0F-ISXBD2-RXHALY-KZXUZU"
 DB_FILE = "radar_v2000_final.json"
 
 bot = telebot.TeleBot(API_TOKEN)
 app = Flask(__name__)
 
 @app.route('/')
-def index(): 
+def index():
     return "Radar Pro Engine is Online & Active 🚀"
 
 # --- [ نظام قاعدة البيانات المطور ] ---
 def load_db():
     if os.path.exists(DB_FILE):
         try:
-            with open(DB_FILE, 'r', encoding='utf-8') as f: 
+            with open(DB_FILE, 'r', encoding='utf-8') as f:
                 return json.load(f)
-        except: 
+        except:
             pass
     return {"users": {}, "vip_list": {}}
 
@@ -42,29 +42,29 @@ db = load_db()
 
 def save_db():
     try:
-        with open(DB_FILE, 'w', encoding='utf-8') as f: 
+        with open(DB_FILE, 'w', encoding='utf-8') as f:
             json.dump(db, f, indent=4, ensure_ascii=False)
-    except: 
+    except:
         pass
 
 # --- [ فحص الـ VIP والمالك ] ---
 def is_vip(uid):
     uid = str(uid)
-    if int(uid) == OWNER_ID: 
+    if int(uid) == OWNER_ID:
         return True
     if uid in db["vip_list"]:
         try:
             exp = datetime.datetime.strptime(db["vip_list"][uid], '%Y-%m-%d')
-            if datetime.datetime.now() < exp: 
+            if datetime.datetime.now() < exp:
                 return True
             else:
                 del db["vip_list"][uid]
                 save_db()
-        except: 
+        except:
             return False
     return False
 
-# --- [ المحرك التحليلي: فريم 4h + MACD + RSI + قمم وقيعان (بصيغة التداول بذكاء) ] ---
+# --- [ المحرك التحليلي للكريبتو: فريم 4h + MACD + RSI + قمم وقيعان (بصيغة التداول بذكاء) ] ---
 def fetch_expert_analysis(symbol, min_score=0):
     s = symbol.upper().replace("#", "").strip()
     if not s:
@@ -150,10 +150,7 @@ def fetch_expert_analysis(symbol, min_score=0):
             vol_status = "سيولة مرتفعة 🔥" if vol_ratio > 1.3 else "سيولة معتدلة ⚖️"
 
             # تحديد الاتجاه الأساسي وحساب التوافق
-            if trend_4h_up is not None:
-                is_long = trend_4h_up
-            else:
-                is_long = cp >= ema50_1h
+            is_long = trend_4h_up if trend_4h_up is not None else (cp >= ema50_1h)
 
             score = 50
             if is_long:
@@ -245,16 +242,202 @@ def fetch_expert_analysis(symbol, min_score=0):
             continue
     return None, None
 
+# --- [ محرك تحليل الفوركس والذهب والسلع والمؤشرات المستقل ] ---
+SPECIAL_FX_MAP = {
+    "GOLD": "GC=F",
+    "XAUUSD": "GC=F",
+    "SILVER": "SI=F",
+    "XAGUSD": "SI=F",
+    "OIL": "CL=F",
+    "USOIL": "CL=F",
+    "BRENT": "BZ=F",
+    "NATGAS": "NG=F",
+    "NG": "NG=F",
+    "COPPER": "HG=F",
+    "US30": "^DJI",
+    "DJI": "^DJI",
+    "NAS100": "^IXIC",
+    "NDX": "^IXIC",
+    "SPX500": "^GSPC",
+    "US500": "^GSPC",
+    "DXY": "DX-Y.NYB"
+}
+
+def resolve_fx_symbol(raw_symbol):
+    clean = raw_symbol.upper().replace("/", "").replace("-", "").replace("#", "").strip()
+    if not clean:
+        return None, None
+    if clean in SPECIAL_FX_MAP:
+        return clean, SPECIAL_FX_MAP[clean]
+    if clean.endswith("=X") or clean.endswith("=F") or clean.startswith("^"):
+        return clean.replace("=X", ""), clean
+    # أي زوج عملات من 6 أحرف (مثل EURUSD, GBPJPY, USDTRY...) يأخذ لاحقة =X في Yahoo Finance
+    return clean, f"{clean}=X"
+
+def fetch_forex_analysis(symbol):
+    clean_sym, yf_sym = resolve_fx_symbol(symbol)
+    if not clean_sym or not yf_sym:
+        return None
+
+    headers = {"User-Agent": "Mozilla/5.0"}
+    url_1h = f"https://query1.finance.yahoo.com/v8/finance/chart/{yf_sym}?interval=1h&range=15d"
+    url_4h = f"https://query1.finance.yahoo.com/v8/finance/chart/{yf_sym}?interval=1h&range=60d"
+
+    try:
+        r1 = requests.get(url_1h, headers=headers, timeout=12)
+        if r1.status_code != 200:
+            print(f"[Forex 1H fail {clean_sym} ({yf_sym})]: status={r1.status_code}")
+            return None
+
+        data1 = r1.json().get("chart", {}).get("result")
+        if not data1:
+            return None
+
+        quote1 = data1[0]["indicators"]["quote"][0]
+        df1 = pd.DataFrame({
+            "close": quote1.get("close", []),
+            "high": quote1.get("high", []),
+            "low": quote1.get("low", [])
+        }).dropna()
+
+        if len(df1) < 35:
+            return None
+
+        c1, h1, l1 = df1["close"].astype(float), df1["high"].astype(float), df1["low"].astype(float)
+        cp = float(c1.iloc[-1])
+
+        # فلتر الاتجاه على فريم 4 ساعات
+        trend_4h_up = None
+        try:
+            r4 = requests.get(url_4h, headers=headers, timeout=12)
+            if r4.status_code == 200:
+                data4 = r4.json().get("chart", {}).get("result")
+                if data4:
+                    q4 = data4[0]["indicators"]["quote"][0]
+                    c4_series = pd.Series(q4.get("close", [])).dropna().astype(float)
+                    c4 = c4_series.iloc[::4]
+                    if len(c4) >= 50:
+                        span_4h = 200 if len(c4) >= 200 else 50
+                        ema_4h = float(c4.ewm(span=span_4h, adjust=False).mean().iloc[-1])
+                        trend_4h_up = cp >= ema_4h
+        except Exception as e4:
+            print(f"[Forex 4H warning {clean_sym}]: {e4}")
+
+        ema20 = float(c1.ewm(span=20, adjust=False).mean().iloc[-1])
+        ema50 = float(c1.ewm(span=50, adjust=False).mean().iloc[-1])
+
+        # 1. RSI (14) بطريقة Wilder
+        delta = c1.diff()
+        gain = delta.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
+        loss = (-delta.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()
+        rs = gain / loss.replace(0, np.nan)
+        rsi_val = (100 - (100 / (1 + rs))).iloc[-1]
+        rsi = float(rsi_val) if not pd.isna(rsi_val) else 50.0
+
+        # 2. MACD (12, 26, 9)
+        macd_line = c1.ewm(span=12, adjust=False).mean() - c1.ewm(span=26, adjust=False).mean()
+        signal_line = macd_line.ewm(span=9, adjust=False).mean()
+        macd_bullish = bool(macd_line.iloc[-1] > signal_line.iloc[-1])
+        macd_text = "إيجابي 📈" if macd_bullish else "سلبي 📉"
+
+        # 3. ATR (14)
+        tr = pd.concat([
+            h1 - l1,
+            (h1 - c1.shift()).abs(),
+            (l1 - c1.shift()).abs()
+        ], axis=1).max(axis=1)
+        atr_val = tr.rolling(14).mean().iloc[-1]
+        atr = float(atr_val) if (not pd.isna(atr_val) and atr_val > 0) else max(cp * 0.003, 1e-6)
+
+        # 4. مناطق الدعم والمقاومة
+        recent_low = float(l1.iloc[-25:-1].min()) if len(l1) > 25 else float(l1.min())
+        recent_high = float(h1.iloc[-25:-1].max()) if len(h1) > 25 else float(h1.max())
+
+        is_long = trend_4h_up if trend_4h_up is not None else (cp >= ema50)
+        score = 50
+
+        if is_long:
+            side = "LONG 🚀"
+            if cp >= ema20:
+                score += 10
+            if cp >= ema50:
+                score += 10
+            if macd_bullish:
+                score += 15
+            else:
+                score -= 10
+            if rsi < 65:
+                score += 15
+            else:
+                score -= 15
+
+            sl = min(recent_low * 0.999, cp - (atr * 1.8))
+            risk = cp - sl if (cp - sl) > 0 else (atr * 1.5)
+            tp1 = cp + (risk * 1.5)
+            tp2 = max(recent_high, cp + (risk * 2.5))
+
+            if rsi > 65:
+                note = "تجنب المطاردة - RSI مرتفع"
+            elif not macd_bullish:
+                note = "الاتجاه صاعد لكن MACD يظهر تهدئة"
+            else:
+                note = "توافق جيد مع الاتجاه وزخم MACD"
+        else:
+            side = "SHORT 📉"
+            if cp <= ema20:
+                score += 10
+            if cp <= ema50:
+                score += 10
+            if not macd_bullish:
+                score += 15
+            else:
+                score -= 10
+            if rsi > 35:
+                score += 15
+            else:
+                score -= 15
+
+            sl = max(recent_high * 1.001, cp + (atr * 1.8))
+            risk = sl - cp if (sl - cp) > 0 else (atr * 1.5)
+            tp1 = cp - (risk * 1.5)
+            tp2 = min(recent_low, cp - (risk * 2.5))
+
+            if rsi < 35:
+                note = "تجنب البيع في قاع - RSI منخفض"
+            elif macd_bullish:
+                note = "الاتجاه هابط لكن MACD يظهر ارتداداً"
+            else:
+                note = "توافق جيد مع الاتجاه وزخم MACD"
+
+        score = max(35, min(95, score))
+        decimals = 2 if cp > 500 else (3 if cp > 50 else 5)
+        chart = f"https://www.tradingview.com/chart/?symbol=FX:{clean_sym}"
+
+        msg = (f"📉التداول بذكاء 📈 (Forex 💱)\n━━━━━━━━━━━━━━\n"
+               f"💱 الزوج: #{clean_sym}\n"
+               f"📊 الإشارة: **{side}** | التوافق: **{score}%**\n\n"
+               f"📥 الدخول: `{round(cp, decimals)}`\n"
+               f"🎯 هدف أول: `{round(tp1, decimals)}`\n"
+               f"🎯 هدف ثاني: `{round(tp2, decimals)}`\n"
+               f"🛑 الوقف: `{round(sl, decimals)}`\n\n"
+               f"📈 RSI: `{round(rsi, 1)}` | MACD: `{macd_text}`\n"
+               f"💡 ملاحظة: {note}\n━━━━━━━━━━━━━━\n"
+               f"📊 [عرض الشارت المباشر]({chart})")
+        return msg
+    except Exception as e:
+        print(f"[Forex Error {clean_sym}]: {e}")
+        return None
+
 # --- [ نظام العداد الذكي ] ---
 def check_limit(uid):
     uid = str(uid)
-    if int(uid) == OWNER_ID: 
+    if int(uid) == OWNER_ID:
         return True, 0
-    
+
     today = datetime.datetime.now().strftime('%Y-%m-%d')
-    if uid not in db["users"]: 
+    if uid not in db["users"]:
         db["users"][uid] = {"count": 0, "last_date": today}
-    
+
     u_data = db["users"][uid]
     if u_data.get("last_date") != today:
         u_data["count"] = 0
@@ -262,34 +445,36 @@ def check_limit(uid):
         save_db()
 
     limit = 6 if is_vip(uid) else 5
-    if u_data["count"] >= limit: 
+    if u_data["count"] >= limit:
         return False, limit
     return True, u_data["count"]
 
 # --- [ الواجهات ] ---
+MENU_BUTTONS = [
+    "🔍 المحلل الذكي", "🔍 تحليل العمله", "🔍 تحليل العملة",
+    "💱 محلل الفوركس والذهب", "👑 اشتراك VIP", "👤 حسابي"
+]
+
 def main_menu():
     m = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
-    m.add("🔍 المحلل الذكي", "👑 اشتراك VIP", "👤 حسابي")
+    m.add("🔍 المحلل الذكي", "💱 محلل الفوركس والذهب")
+    m.add("👑 اشتراك VIP", "👤 حسابي")
     return m
 
 @bot.message_handler(commands=['start'])
 def start_cmd(m):
     uid = str(m.chat.id)
     check_limit(uid)
-    
+
     welcome_text = """🏛 **مرحباً بك في المحلل الذكي⚡**
 
-النظام مخصص **فقط** لتحليل أسواق الكريبتو والمضاربة اللحظية:
-🔶 منصة **Binance** (بينانس)
-🟢 منصة **MEXC** (إم إي إكس سي)
+النظام يدعم التحليل الفني بمسارين منفصلين:
+🔍 **المحلل الذكي:** للكريبتو (Binance 🟡 و MEXC 🟢).
+💱 **محلل الفوركس والذهب:** لجميع أزواج الفوركس والذهب والسلع.
 
-**ماذا يقدم لك الرادار؟**
-🎯 تحليل فني متقدم (EMA + RSI + ATR).
-🔍 رادار لاقتناص السيولة والأهداف الذكية.
-🚫 **تنبيه:** النظام لا يدعم أسواق الفوركس أو الأسهم حالياً.
+🎯 تحليل فني متقدم (EMA + MACD + RSI + ATR + قمم وقيعان).
+🚀 **أقوى بوت تحليل وتوصيات في خدمتك!**"""
 
-**أقوى بوت تحليل وتوصيات في خدمتك! 🚀**"""
-    
     bot.send_message(uid, welcome_text, reply_markup=main_menu(), parse_mode="Markdown")
 
 @bot.message_handler(func=lambda m: m.text == "👤 حسابي")
@@ -298,9 +483,9 @@ def my_account(m):
     vip = is_vip(uid)
     _, count = check_limit(uid)
     limit = "6" if vip else "5"
-    if int(uid) == OWNER_ID: 
+    if int(uid) == OWNER_ID:
         limit = "∞"
-    
+
     msg = (f"👤 **معلومات حسابك**\n━━━━━━━━━━━━━━\n"
            f"🏆 الحالة: **{'👑 VIP' if vip else '🆓 مجاني'}**\n"
            f"📊 استهلاك اليوم: **{count}/{limit}**\n━━━━━━━━━━━━━━")
@@ -312,21 +497,43 @@ def analysis_gate(m):
     allowed, current = check_limit(uid)
     if not allowed:
         return bot.send_message(uid, f"🚫 اكتملت حصتك اليومية ({current}/{current}). انتظر للغد.")
-    
+
     msg = bot.send_message(uid, "📝 أرسل رمز العملة (مثال: BTC):")
     bot.register_next_step_handler(msg, run_analysis)
 
 def run_analysis(m):
     uid = str(m.chat.id)
-    if not m.text or m.text in ["🔍 المحلل الذكي", "🔍 تحليل العمله", "🔍 تحليل العملة", "👑 اشتراك VIP", "👤 حسابي"]: 
+    if not m.text or m.text in MENU_BUTTONS:
         return
     res, symbol = fetch_expert_analysis(m.text, min_score=0)
     if res:
         bot.send_message(uid, res, parse_mode="Markdown")
         db["users"][uid]["count"] += 1
         save_db()
-    else: 
+    else:
         bot.send_message(uid, "❌ العملة غير مدعومة حالياً.")
+
+@bot.message_handler(func=lambda m: m.text == "💱 محلل الفوركس والذهب")
+def forex_gate(m):
+    uid = str(m.chat.id)
+    allowed, current = check_limit(uid)
+    if not allowed:
+        return bot.send_message(uid, f"🚫 اكتملت حصتك اليومية ({current}/{current}). انتظر للغد.")
+
+    msg = bot.send_message(uid, "💱 أرسل رمز زوج الفوركس أو الذهب (مثال: EURUSD أو GBPJPY أو XAUUSD):")
+    bot.register_next_step_handler(msg, run_forex_analysis)
+
+def run_forex_analysis(m):
+    uid = str(m.chat.id)
+    if not m.text or m.text in MENU_BUTTONS:
+        return
+    res = fetch_forex_analysis(m.text)
+    if res:
+        bot.send_message(uid, res, parse_mode="Markdown")
+        db["users"][uid]["count"] += 1
+        save_db()
+    else:
+        bot.send_message(uid, "❌ الزوج غير مدعوم حالياً.")
 
 @bot.message_handler(func=lambda m: m.text == "👑 اشتراك VIP")
 def vip_page(m):
@@ -345,7 +552,7 @@ def handle_calls(call):
             r = requests.post("https://api.oxapay.com/merchants/request", json=payload, timeout=10).json()
             if r.get("result") == 100:
                 bot.send_message(uid, f"🔗 [اضغط هنا للدفع والتفعيل]({r.get('payLink')})", parse_mode="Markdown")
-        except: 
+        except:
             bot.send_message(uid, "⚠️ بوابة الدفع غير مستقرة.")
     elif call.data == "pay_manual":
         bot.send_message(uid, f"📥 حول **50$ USDT** لـ:\n`{MY_USDT_WALLET}`\nثم أرسل صورة الإيصال.", parse_mode="Markdown")
@@ -360,7 +567,7 @@ def handle_calls(call):
 @bot.message_handler(content_types=['photo'])
 def handle_receipt(m):
     uid = str(m.chat.id)
-    if int(uid) == OWNER_ID: 
+    if int(uid) == OWNER_ID:
         return
     admin_mk = types.InlineKeyboardMarkup()
     admin_mk.add(types.InlineKeyboardButton(f"✅ تفعيل {uid}", callback_data=f"dragon_{uid}"))
@@ -375,32 +582,30 @@ def recommendation_loop():
     while True:
         try:
             now = datetime.datetime.now()
-            if now.day != last_reset: 
+            if now.day != last_reset:
                 sent_count = 0
                 last_reset = now.day
-            
+
             if sent_count < 6:
                 response = requests.get("https://api.binance.com/api/v3/ticker/24hr", timeout=15)
                 if response.status_code == 200:
                     ticker = response.json()
                     if isinstance(ticker, list):
-                        # فلترة أزواج USDT فقط واستبعاد العملات المستقرة
                         usdt_pairs = [
-                            x for x in ticker 
-                            if x['symbol'].endswith('USDT') 
+                            x for x in ticker
+                            if x['symbol'].endswith('USDT')
                             and not any(st in x['symbol'] for st in ['USDC', 'FDUSD', 'TUSD', 'USDP', 'DAI'])
                         ]
                         top_movers = sorted(usdt_pairs, key=lambda x: float(x.get('priceChangePercent', 0)), reverse=True)[:15]
                         for item in top_movers:
-                            # يشترط قوة إشارة 80% على الأقل لإرسال التوصية التلقائية
                             res, s = fetch_expert_analysis(item['symbol'], min_score=80)
                             if res:
                                 vips = [u for u in db["vip_list"] if is_vip(u)]
                                 vips.append(str(OWNER_ID))
                                 for v_id in set(vips):
-                                    try: 
+                                    try:
                                         bot.send_message(v_id, f"💎 **توصية VIP مفلترة ({sent_count+1}/6)**\n" + res, parse_mode="Markdown")
-                                    except: 
+                                    except:
                                         pass
                                 sent_count += 1
                                 time.sleep(14400)
@@ -415,7 +620,7 @@ def auto_restart_watcher():
     time.sleep(5 * 3600 + 50 * 60)
     print("🔄 انتهت الدورة الزمنية، جاري حفظ البيانات وتشغيل النسخة التالية...")
     save_db()
-    
+
     if GH_TOKEN and GH_REPO:
         url = f"https://api.github.com/repos/{GH_REPO}/actions/workflows/{WORKFLOW_FILE}/dispatches"
         headers = {
@@ -427,7 +632,7 @@ def auto_restart_watcher():
             print(f"📡 استجابة قيت هاب لإعادة التشغيل: {r.status_code}")
         except Exception as e:
             print(f"❌ فشل طلب إعادة التشغيل: {e}")
-    
+
     os._exit(0)
 
 # --- [ تشغيل الخوادم والخدمات ] ---
@@ -440,6 +645,11 @@ if __name__ == "__main__":
     threading.Thread(target=run_flask, daemon=True).start()
     threading.Thread(target=recommendation_loop, daemon=True).start()
     threading.Thread(target=auto_restart_watcher, daemon=True).start()
-    
+
     print("📡 Radar V2000 Pro is LIVE, Active & Connected 24/7...")
-    bot.infinity_polling(timeout=60, long_polling_timeout=30)
+    while True:
+        try:
+            bot.infinity_polling(timeout=60, long_polling_timeout=30)
+        except Exception as e:
+            print(f"⚠️ انقطاع مؤقت في الاتصال، جاري إعادة المحاولة: {e}")
+            time.sleep(5)
