@@ -604,68 +604,77 @@ def run_forex_analysis(m):
 def vip_page(m):
     text = "💎 **عضوية رادار VIP (50$)**\n\n✅ 5 تحليلات خبيرة يومياً لمدة شهر.\n✅ توصيات آلية عالية الدقة (Binance + MEXC) تصلك فوراً."
     mk = types.InlineKeyboardMarkup(row_width=1)
-    mk.add(types.InlineKeyboardButton("⚡ تفعيل تلقائي (OxaPay)", callback_data="pay_auto"),
-           types.InlineKeyboardButton("📥 تفعيل يدوي (إرسال إيصال)", callback_data="pay_manual"))
+    mk.add(
+        types.InlineKeyboardButton("⚡ تفعيل تلقائي (OxaPay)", callback_data="pay_auto"),
+        types.InlineKeyboardButton("📥 تفعيل يدوي (إرسال إيصال)", callback_data="pay_manual")
+    )
     bot.send_message(m.chat.id, text, reply_markup=mk, parse_mode="Markdown")
 
-@bot.callback_query_handler(func=lambda call: True)
-def handle_calls(call):
-    print("CLICK:", call.data, "from:", call.from_user.id)
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("pay_"))
+def pay_cbs(c):
+    print("PAY CLICK:", c.data, "from:", c.from_user.id, flush=True)
+    uid = c.from_user.id
     try:
-        bot.answer_callback_query(call.id)
+        bot.answer_callback_query(c.id)
     except Exception as e:
-        print("Callback ack error:", e)
+        print("Callback ack error:", e, flush=True)
 
-    uid = str(call.from_user.id)
-
-    if call.data == "pay_auto":
+    if c.data == "pay_auto":
         payload = {
             "merchant": OXAPAY_MERCHANT_KEY,
             "amount": 50,
             "currency": "USDT",
-            "description": uid
+            "description": str(uid)
         }
         try:
-            resp = requests.post("https://api.oxapay.com/merchants/request", json=payload, timeout=15)
-            print("OxaPay status:", resp.status_code, "body:", resp.text)
-            r = resp.json()
+            r = requests.post("https://api.oxapay.com/merchants/request", json=payload, timeout=15).json()
+            print("OxaPay response:", r, flush=True)
             pay_link = r.get("payLink") or (r.get("data") or {}).get("payLink")
-            if r.get("result") == 100 or pay_link:
-                bot.send_message(uid, f"🔗 [اضغط هنا للدفع والتفعيل]({pay_link})", parse_mode="Markdown")
+            if pay_link:
+                mk = types.InlineKeyboardMarkup()
+                mk.add(types.InlineKeyboardButton("💳 اضغط هنا للدفع والتفعيل", url=pay_link))
+                bot.send_message(uid, "رابط الدفع الآلي جاهز:", reply_markup=mk)
             else:
-                bot.send_message(uid, f"⚠️ تعذر إنشاء رابط الدفع ({r.get('message', 'تحقق من إعدادات OxaPay')}).")
+                bot.send_message(uid, f"⚠️ تعذر إنشاء رابط الدفع: {r.get('message', 'تحقق من إعدادات OxaPay')}")
         except Exception as e:
-            print("OxaPay exception:", e)
+            print("OxaPay error:", e, flush=True)
             bot.send_message(uid, "⚠️ بوابة الدفع غير مستقرة.")
 
-    elif call.data == "pay_manual":
-        txt_md = f"📥 حول **50$ USDT** لـ:\n`{MY_USDT_WALLET}`\nثم أرسل صورة الإيصال."
-        txt_plain = f"📥 حول 50$ USDT لـ:\n{MY_USDT_WALLET}\nثم أرسل صورة الإيصال."
-        try:
-            bot.send_message(uid, txt_md, parse_mode="Markdown")
-        except Exception as e:
-            print("pay_manual Markdown error:", e)
-            bot.send_message(uid, txt_plain)
+    elif c.data == "pay_manual":
+        bot.send_message(
+            uid,
+            f"📥 حول 50$ USDT لـ:\n`{MY_USDT_WALLET}`\nثم أرسل صورة الإيصال.",
+            parse_mode="Markdown"
+        )
 
-    elif call.data.startswith("dragon_"):
-        target_id = call.data.split("_", 1)[1]
-        exp = (datetime.datetime.now() + datetime.timedelta(days=30)).strftime('%Y-%m-%d')
-        db["vip_list"][target_id] = exp
-        save_db()
-        try:
-            bot.send_message(target_id, f"👑 **تم تفعيل VIP بنجاح!**\nصالح حتى: {exp}", parse_mode="Markdown")
-        except Exception as e:
-            print("Send VIP msg error:", e)
-        try:
-            bot.edit_message_caption(
-                chat_id=call.message.chat.id,
-                message_id=call.message.message_id,
-                caption=f"✅ تم تفعيل `{target_id}` حتى `{exp}`",
-                parse_mode="Markdown"
-            )
-        except Exception as e:
-            print("Edit caption error:", e)
 
+@bot.callback_query_handler(func=lambda c: c.data.startswith("dragon_"))
+def admin_dragon_confirm(c):
+    print("ADMIN CLICK:", c.data, "from:", c.from_user.id, flush=True)
+    if c.from_user.id != OWNER_ID:
+        bot.answer_callback_query(c.id, "❌ هذا الزر للمالك فقط", show_alert=True)
+        return
+
+    target_id = c.data.split("_", 1)[1]
+    exp = (datetime.datetime.now() + datetime.timedelta(days=30)).strftime('%Y-%m-%d')
+    db["vip_list"][target_id] = exp
+    save_db()
+    try:
+        bot.send_message(target_id, f"👑 **تم تفعيل VIP بنجاح!**\nصالح حتى: {exp}", parse_mode="Markdown")
+    except Exception as e:
+        print("Notify user error:", e, flush=True)
+
+    try:
+        bot.edit_message_caption(
+            chat_id=c.message.chat.id,
+            message_id=c.message.message_id,
+            caption=f"✅ تم تفعيل {target_id} حتى {exp}"
+        )
+    except Exception as e:
+        print("Edit caption error:", e, flush=True)
+
+    bot.answer_callback_query(c.id, "تم التفعيل ✅")
 
 @bot.message_handler(content_types=['photo'])
 def handle_receipt(m):
