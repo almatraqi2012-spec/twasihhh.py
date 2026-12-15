@@ -430,24 +430,77 @@ def fetch_forex_analysis(symbol):
 
 # --- [ نظام العداد الذكي ] ---
 def check_limit(uid):
+# --- [ نظام العداد الأصلي: 5 مجانية مدى الحياة + 5 يومية لـ VIP لمدة شهر ] ---
+def check_limit(uid):
     uid = str(uid)
     if int(uid) == OWNER_ID:
-        return True, 0
+        return True, "OK", 0
 
     today = datetime.datetime.now().strftime('%Y-%m-%d')
     if uid not in db["users"]:
-        db["users"][uid] = {"count": 0, "last_date": today}
-
-    u_data = db["users"][uid]
-    if u_data.get("last_date") != today:
-        u_data["count"] = 0
-        u_data["last_date"] = today
+        db["users"][uid] = {
+            "free_used": 0,
+            "vip_used": 0,
+            "vip_date": today
+        }
         save_db()
 
-    limit = 6 if is_vip(uid) else 5
-    if u_data["count"] >= limit:
-        return False, limit
-    return True, u_data["count"]
+    u_data = db["users"][uid]
+    u_data.setdefault("free_used", 0)
+    u_data.setdefault("vip_used", 0)
+    u_data.setdefault("vip_date", today)
+
+    # تحقق هل المستخدم مشترك VIP حالياً أم انتهى اشتراكه
+    if uid in db["vip_list"]:
+        try:
+            exp = datetime.datetime.strptime(db["vip_list"][uid], '%Y-%m-%d')
+            if datetime.datetime.now() < exp:
+                # اشتراك VIP ساري: 5 تحليلات يومياً
+                if u_data.get("vip_date") != today:
+                    u_data["vip_used"] = 0
+                    u_data["vip_date"] = today
+                    save_db()
+
+                if u_data["vip_used"] >= 5:
+                    return False, "VIP_DAILY_LIMIT", 5
+                return True, "VIP", u_data["vip_used"]
+            else:
+                # انتهى اشتراك الشهر
+                del db["vip_list"][uid]
+                save_db()
+                return False, "VIP_EXPIRED", 5
+        except Exception:
+            return False, "VIP_EXPIRED", 5
+
+    # إذا لم يكن VIP: 5 تحليلات مجانية مدى الحياة فقط
+    if u_data["free_used"] >= 5:
+        return False, "FREE_EXPIRED", 5
+    return True, "FREE", u_data["free_used"]
+
+
+def consume_limit(uid, mode):
+    uid = str(uid)
+    if int(uid) == OWNER_ID:
+        return
+    today = datetime.datetime.now().strftime('%Y-%m-%d')
+    u_data = db["users"].setdefault(uid, {"free_used": 0, "vip_used": 0, "vip_date": today})
+    if mode == "VIP":
+        if u_data.get("vip_date") != today:
+            u_data["vip_used"] = 0
+            u_data["vip_date"] = today
+        u_data["vip_used"] += 1
+    elif mode == "FREE":
+        u_data["free_used"] += 1
+    save_db()
+
+
+def handle_limit_block(uid, reason):
+    if reason == "FREE_EXPIRED":
+        bot.send_message(uid, "انتهت المجانيه يرجى الاشتراك في الفايب")
+    elif reason == "VIP_DAILY_LIMIT":
+        bot.send_message(uid, "اكتملت حصتك اليوميه يرجى المحاوله غداً")
+    elif reason == "VIP_EXPIRED":
+        bot.send_message(uid, "انتهى اشتراكك يرجى تجديد اشتراكك")
 
 # --- [ الواجهات ] ---
 MENU_BUTTONS = [
