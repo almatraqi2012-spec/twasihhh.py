@@ -4,12 +4,10 @@ on:
   push:
     branches: [ main ]
   workflow_dispatch:
-  schedule:
-    - cron: '0 */6 * * *'
 
 concurrency:
   group: crypto-analyzer-bot-group
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   run-bot-job:
