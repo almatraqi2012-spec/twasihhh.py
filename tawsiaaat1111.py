@@ -150,7 +150,10 @@ def fetch_expert_analysis(symbol, min_score=0):
             vol_status = "سيولة مرتفعة 🔥" if vol_ratio > 1.3 else "سيولة معتدلة ⚖️"
 
             # تحديد الاتجاه الأساسي وحساب التوافق
-            is_long = trend_4h_up if trend_4h_up is not None else (cp >= ema50_1h)
+            if trend_4h_up is not None:
+                is_long = trend_4h_up
+            else:
+                is_long = cp >= ema50_1h
 
             score = 50
             if is_long:
@@ -271,7 +274,6 @@ def resolve_fx_symbol(raw_symbol):
         return clean, SPECIAL_FX_MAP[clean]
     if clean.endswith("=X") or clean.endswith("=F") or clean.startswith("^"):
         return clean.replace("=X", ""), clean
-    # أي زوج عملات من 6 أحرف (مثل EURUSD, GBPJPY, USDTRY...) يأخذ لاحقة =X في Yahoo Finance
     return clean, f"{clean}=X"
 
 def fetch_forex_analysis(symbol):
@@ -306,7 +308,6 @@ def fetch_forex_analysis(symbol):
         c1, h1, l1 = df1["close"].astype(float), df1["high"].astype(float), df1["low"].astype(float)
         cp = float(c1.iloc[-1])
 
-        # فلتر الاتجاه على فريم 4 ساعات
         trend_4h_up = None
         try:
             r4 = requests.get(url_4h, headers=headers, timeout=12)
@@ -428,8 +429,6 @@ def fetch_forex_analysis(symbol):
         print(f"[Forex Error {clean_sym}]: {e}")
         return None
 
-# --- [ نظام العداد الذكي ] ---
-def check_limit(uid):
 # --- [ نظام العداد الأصلي: 5 مجانية مدى الحياة + 5 يومية لـ VIP لمدة شهر ] ---
 def check_limit(uid):
     uid = str(uid)
@@ -450,12 +449,10 @@ def check_limit(uid):
     u_data.setdefault("vip_used", 0)
     u_data.setdefault("vip_date", today)
 
-    # تحقق هل المستخدم مشترك VIP حالياً أم انتهى اشتراكه
     if uid in db["vip_list"]:
         try:
             exp = datetime.datetime.strptime(db["vip_list"][uid], '%Y-%m-%d')
             if datetime.datetime.now() < exp:
-                # اشتراك VIP ساري: 5 تحليلات يومياً
                 if u_data.get("vip_date") != today:
                     u_data["vip_used"] = 0
                     u_data["vip_date"] = today
@@ -465,14 +462,12 @@ def check_limit(uid):
                     return False, "VIP_DAILY_LIMIT", 5
                 return True, "VIP", u_data["vip_used"]
             else:
-                # انتهى اشتراك الشهر
                 del db["vip_list"][uid]
                 save_db()
                 return False, "VIP_EXPIRED", 5
         except Exception:
             return False, "VIP_EXPIRED", 5
 
-    # إذا لم يكن VIP: 5 تحليلات مجانية مدى الحياة فقط
     if u_data["free_used"] >= 5:
         return False, "FREE_EXPIRED", 5
     return True, "FREE", u_data["free_used"]
@@ -501,6 +496,8 @@ def handle_limit_block(uid, reason):
         bot.send_message(uid, "اكتملت حصتك اليوميه يرجى المحاوله غداً")
     elif reason == "VIP_EXPIRED":
         bot.send_message(uid, "انتهى اشتراكك يرجى تجديد اشتراكك")
+
+user_modes = {}
 
 # --- [ الواجهات ] ---
 MENU_BUTTONS = [
@@ -534,23 +531,36 @@ def start_cmd(m):
 def my_account(m):
     uid = str(m.chat.id)
     vip = is_vip(uid)
-    _, count = check_limit(uid)
-    limit = "6" if vip else "5"
+    _, mode_or_reason, used = check_limit(uid)
+
     if int(uid) == OWNER_ID:
-        limit = "∞"
+        status_txt = "👑 المالك"
+        usage_txt = "∞"
+        extra_txt = ""
+    elif vip:
+        status_txt = "👑 VIP"
+        usage_txt = f"{used}/5 (يومي)"
+        extra_txt = f"\n📅 ينتهي الاشتراك: `{db['vip_list'].get(uid, '')}`"
+    else:
+        status_txt = "🆓 مجاني"
+        free_used = db.get("users", {}).get(uid, {}).get("free_used", 0)
+        usage_txt = f"{free_used}/5 (مدى الحياة)"
+        extra_txt = ""
 
     msg = (f"👤 **معلومات حسابك**\n━━━━━━━━━━━━━━\n"
-           f"🏆 الحالة: **{'👑 VIP' if vip else '🆓 مجاني'}**\n"
-           f"📊 استهلاك اليوم: **{count}/{limit}**\n━━━━━━━━━━━━━━")
+           f"🏆 الحالة: **{status_txt}**\n"
+           f"📊 الاستهلاك: **{usage_txt}**{extra_txt}\n━━━━━━━━━━━━━━")
     bot.send_message(uid, msg, parse_mode="Markdown")
 
 @bot.message_handler(func=lambda m: m.text in ["🔍 المحلل الذكي", "🔍 تحليل العمله", "🔍 تحليل العملة"])
 def analysis_gate(m):
     uid = str(m.chat.id)
-    allowed, current = check_limit(uid)
+    allowed, mode_or_reason, current = check_limit(uid)
     if not allowed:
-        return bot.send_message(uid, f"🚫 اكتملت حصتك اليومية ({current}/{current}). انتظر للغد.")
+        handle_limit_block(uid, mode_or_reason)
+        return
 
+    user_modes[uid] = mode_or_reason
     msg = bot.send_message(uid, "📝 أرسل رمز العملة (مثال: BTC):")
     bot.register_next_step_handler(msg, run_analysis)
 
@@ -558,21 +568,23 @@ def run_analysis(m):
     uid = str(m.chat.id)
     if not m.text or m.text in MENU_BUTTONS:
         return
+    mode = user_modes.get(uid, "FREE")
     res, symbol = fetch_expert_analysis(m.text, min_score=0)
     if res:
         bot.send_message(uid, res, parse_mode="Markdown")
-        db["users"][uid]["count"] += 1
-        save_db()
+        consume_limit(uid, mode)
     else:
         bot.send_message(uid, "❌ العملة غير مدعومة حالياً.")
 
 @bot.message_handler(func=lambda m: m.text == "💱 محلل الفوركس والذهب")
 def forex_gate(m):
     uid = str(m.chat.id)
-    allowed, current = check_limit(uid)
+    allowed, mode_or_reason, current = check_limit(uid)
     if not allowed:
-        return bot.send_message(uid, f"🚫 اكتملت حصتك اليومية ({current}/{current}). انتظر للغد.")
+        handle_limit_block(uid, mode_or_reason)
+        return
 
+    user_modes[uid] = mode_or_reason
     msg = bot.send_message(uid, "💱 أرسل رمز زوج الفوركس أو الذهب (مثال: EURUSD أو GBPJPY أو XAUUSD):")
     bot.register_next_step_handler(msg, run_forex_analysis)
 
@@ -580,17 +592,17 @@ def run_forex_analysis(m):
     uid = str(m.chat.id)
     if not m.text or m.text in MENU_BUTTONS:
         return
+    mode = user_modes.get(uid, "FREE")
     res = fetch_forex_analysis(m.text)
     if res:
         bot.send_message(uid, res, parse_mode="Markdown")
-        db["users"][uid]["count"] += 1
-        save_db()
+        consume_limit(uid, mode)
     else:
         bot.send_message(uid, "❌ الزوج غير مدعوم حالياً.")
 
 @bot.message_handler(func=lambda m: m.text == "👑 اشتراك VIP")
 def vip_page(m):
-    text = "💎 **عضوية رادار VIP (50$)**\n\n✅ 6 تحليلات خبيرة يومياً.\n✅ توصيات آلية عالية الدقة (Binance + MEXC) تصلك فوراً."
+    text = "💎 **عضوية رادار VIP (50$)**\n\n✅ 5 تحليلات خبيرة يومياً لمدة شهر.\n✅ توصيات آلية عالية الدقة (Binance + MEXC) تصلك فوراً."
     mk = types.InlineKeyboardMarkup(row_width=1)
     mk.add(types.InlineKeyboardButton("⚡ تفعيل تلقائي (OxaPay)", callback_data="pay_auto"),
            types.InlineKeyboardButton("📥 تفعيل يدوي (إرسال إيصال)", callback_data="pay_manual"))
