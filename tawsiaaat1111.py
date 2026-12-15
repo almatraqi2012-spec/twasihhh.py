@@ -610,12 +610,13 @@ def vip_page(m):
 
 @bot.callback_query_handler(func=lambda call: True)
 def handle_calls(call):
+    print("CLICK:", call.data, "from:", call.from_user.id)
     try:
         bot.answer_callback_query(call.id)
     except Exception as e:
         print("Callback ack error:", e)
 
-    uid = str(call.message.chat.id)
+    uid = str(call.from_user.id)
 
     if call.data == "pay_auto":
         payload = {
@@ -659,10 +660,13 @@ def handle_calls(call):
             bot.edit_message_caption(
                 chat_id=call.message.chat.id,
                 message_id=call.message.message_id,
-                caption=f"✅ تم تفعيل {target_id} حتى {exp}"
+                caption=f"✅ تم تفعيل `{target_id}` حتى `{exp}`",
+                parse_mode="Markdown"
             )
         except Exception as e:
             print("Edit caption error:", e)
+
+
 @bot.message_handler(content_types=['photo'])
 def handle_receipt(m):
     uid = str(m.chat.id)
@@ -670,9 +674,15 @@ def handle_receipt(m):
         return
     admin_mk = types.InlineKeyboardMarkup()
     admin_mk.add(types.InlineKeyboardButton(f"✅ تفعيل {uid}", callback_data=f"dragon_{uid}"))
-    bot.send_photo(OWNER_ID, m.photo[-1].file_id, caption=f"🖼 إيصال جديد من `{uid}`", reply_markup=admin_mk)
+    bot.send_photo(
+        OWNER_ID,
+        m.photo[-1].file_id,
+        caption=f"🖼 إيصال جديد من `{uid}`",
+        reply_markup=admin_mk,
+        parse_mode="Markdown"
+    )
     bot.send_message(uid, "✅ تم إرسال الإيصال للمراجعة.")
-
+    
 # --- [ محرك التوصيات الـ 6 الفائقة (يرسل فقط الصفقات بقوة 80% فأعلى) ] ---
 def recommendation_loop():
     print("🚀 محرك التوصيات المطور انطلق...")
