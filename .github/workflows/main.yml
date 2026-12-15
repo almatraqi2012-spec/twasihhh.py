@@ -33,5 +33,4 @@ jobs:
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
-        run: |
-          python tawsiaaat1111.py
+        run: python -u tawsiaaat1111.py
