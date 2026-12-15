@@ -758,7 +758,7 @@ if __name__ == "__main__":
     print("📡 Radar V2000 Pro is LIVE, Active & Connected 24/7...")
     while True:
         try:
-            bot.infinity_polling(timeout=60, long_polling_timeout=30)
+    print("🔄 جاري بدء استقبال التحديثات من تليجرام...")        bot.infinity_polling(timeout=60, long_polling_timeout=30)
         except Exception as e:
             print(f"⚠️ انقطاع مؤقت في الاتصال، جاري إعادة المحاولة: {e}")
             time.sleep(5)
