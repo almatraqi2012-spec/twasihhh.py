@@ -1,3 +1,4 @@
+import base64
 import requests
 import telebot
 import time
@@ -47,6 +48,34 @@ def save_db():
     except:
         pass
 
+
+def push_db_to_github():
+    if not (GH_TOKEN and GH_REPO and os.path.exists(DB_FILE)):
+        return
+    url = f"https://api.github.com/repos/{GH_REPO}/contents/{DB_FILE}"
+    headers = {
+        "Authorization": f"Bearer {GH_TOKEN}",
+        "Accept": "application/vnd.github.v3+json"
+    }
+    try:
+        with open(DB_FILE, "rb") as f:
+            content_b64 = base64.b64encode(f.read()).decode("utf-8")
+        sha = None
+        r_get = requests.get(url, headers=headers, timeout=15)
+        if r_get.status_code == 200:
+            sha = r_get.json().get("sha")
+        payload = {
+            "message": "Sync radar_v2000_final.json",
+            "content": content_b64,
+            "branch": "main"
+        }
+        if sha:
+            payload["sha"] = sha
+        r_put = requests.put(url, headers=headers, json=payload, timeout=15)
+        print(f"DB sync status: {r_put.status_code}", flush=True)
+    except Exception as e:
+        print(f"DB sync error: {e}", flush=True)
+        
 # --- [ فحص الـ VIP والمالك ] ---
 def is_vip(uid):
     uid = str(uid)
