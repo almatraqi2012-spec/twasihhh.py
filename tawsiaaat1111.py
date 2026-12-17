@@ -516,6 +516,7 @@ def consume_limit(uid, mode):
     elif mode == "FREE":
         u_data["free_used"] += 1
     save_db()
+    sync_db_throttled(60)
 
 
 def handle_limit_block(uid, reason):
@@ -689,6 +690,7 @@ def admin_dragon_confirm(c):
     exp = (datetime.datetime.now() + datetime.timedelta(days=30)).strftime('%Y-%m-%d')
     db["vip_list"][target_id] = exp
     save_db()
+    push_db_to_github()
     try:
         bot.send_message(target_id, f"👑 **تم تفعيل VIP بنجاح!**\nصالح حتى: {exp}", parse_mode="Markdown")
     except Exception as e:
@@ -767,6 +769,7 @@ def auto_restart_watcher():
     time.sleep(5 * 3600 + 50 * 60)
     print("🔄 انتهت الدورة الزمنية، جاري حفظ البيانات وتشغيل النسخة التالية...")
     save_db()
+    push_db_to_github()
 
     if GH_TOKEN and GH_REPO:
         url = f"https://api.github.com/repos/{GH_REPO}/actions/workflows/{WORKFLOW_FILE}/dispatches"
