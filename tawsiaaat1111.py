@@ -75,6 +75,14 @@ def push_db_to_github():
         print(f"DB sync status: {r_put.status_code}", flush=True)
     except Exception as e:
         print(f"DB sync error: {e}", flush=True)
+        _last_push_time = 0
+
+def sync_db_throttled(min_interval=60):
+    global _last_push_time
+    now = time.time()
+    if now - _last_push_time >= min_interval:
+        _last_push_time = now
+        push_db_to_github()
         
 # --- [ فحص الـ VIP والمالك ] ---
 def is_vip(uid):
