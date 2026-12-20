@@ -21,7 +21,17 @@ OWNER_ID = 6016547718
 MY_USDT_WALLET = "TLtLuhkU2kkkR1Wz1TtrBTpoNRTNviYpsA"
 OXAPAY_MERCHANT_KEY = "CE8H0F-ISXBD2-RXHALY-KZXUZU"
 DB_FILE = "radar_v2000_final.json"
-
+OWNER_LINK = "https://t.me/HCICICVICIF9"  # ضع رابط حسابك على تليجرام
+GUIDE_TEXT = (
+    "📖 *كيفية استخدام البوت*\n"
+    "━━━━━━━━━━━━━━\n"
+    "1️⃣ *تحليل الكريبتو:* اضغط «🔍 المحلل الذكي» ثم أرسل رمز العملة (مثال: `BTC`).\n"
+    "2️⃣ *تحليل الفوركس والذهب:* اضغط «💱 محلل الفوركس والذهب» ثم أرسل الزوج (مثال: `XAUUSD` أو `EURUSD`).\n"
+    "3️⃣ *متابعة الرصيد:* اضغط «👤 حسابي» لمعرفة المتبقي من محاولاتك أو موعد انتهاء VIP.\n"
+    "4️⃣ *الاشتراك في VIP:* اضغط «👑 اشتراك VIP» واختر التفعيل التلقائي أو أرسل صورة الإيصال بعد التحويل.\n"
+    "• يُخصم العداد فقط عند نجاح التحليل.\n"
+    "• المجاني: 5 تحليلات مدى الحياة | VIP: 5 تحليلات يومياً لمدة شهر."
+)
 bot = telebot.TeleBot(API_TOKEN)
 app = Flask(__name__)
 
@@ -547,24 +557,50 @@ def main_menu():
     m = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
     m.add("🔍 المحلل الذكي", "💱 محلل الفوركس والذهب")
     m.add("👑 اشتراك VIP", "👤 حسابي")
+    m.add("💬 الدعم والتعليمات")
     return m
+
+
+@bot.message_handler(func=lambda m: m.text == "💬 الدعم والتعليمات")
+def support_and_rules(m):
+    support_line = (
+        f"👤 للتواصل والدعم الفني: @{SUPPORT_USERNAME}"
+        if SUPPORT_USERNAME
+        else "👤 راسل المالك مباشرة في حال تأخر التفعيل أو وجود مشكلة في الإيصال."
+    )
+    msg = (
+        "📌 *التعليمات والدعم الفني*\n"
+        "━━━━━━━━━━━━━━\n"
+        "• المجاني: 5 تحليلات مدى الحياة.\n"
+        "• VIP (50$ / شهر): 5 تحليلات يومية + توصيات مفلترة.\n"
+        "• التفعيل اليدوي: أرسل صورة الإيصال بعد التحويل إلى المحفظة وانتظر تأكيد المالك.\n"
+        "• يُخصم العداد فقط عند نجاح التحليل.\n"
+        f"{support_line}\n\n"
+        f"{DISCLAIMER_TEXT}"
+    )
+    bot.send_message(m.chat.id, msg, parse_mode="Markdown")
 
 @bot.message_handler(commands=['start'])
 def start_cmd(m):
     uid = str(m.chat.id)
     check_limit(uid)
 
-    welcome_text = """🏛 **مرحباً بك في المحلل الذكي⚡**
+    welcome_text = (
+        "🏛 *مرحباً بك في المحلل الذكي ⚡*\n\n"
+        "النظام يدعم التحليل الفني بمسارين منفصلين:\n"
+        "🔍 *المحلل الذكي:* للكريبتو (Binance 🟡 و MEXC 🟢).\n"
+        "💱 *محلل الفوركس والذهب:* لأزواج العملات، الذهب، والسلع.\n\n"
+        f"💬 للدعم والتواصل المباشر مع المالك: [اضغط هنا]({OWNER_LINK})\n"
+        "📖 لمعرفة طريقة الاستخدام اضغط زر *📖 التعليمات*."
+    )
 
-النظام يدعم التحليل الفني بمسارين منفصلين:
-🔍 **المحلل الذكي:** للكريبتو (Binance 🟡 و MEXC 🟢).
-💱 **محلل الفوركس والذهب:** لجميع أزواج الفوركس والذهب والسلع.
-
-🎯 تحليل فني متقدم (EMA + MACD + RSI + ATR + قمم وقيعان).
-🚀 **أقوى بوت تحليل وتوصيات في خدمتك!**"""
-
-    bot.send_message(uid, welcome_text, reply_markup=main_menu(), parse_mode="Markdown")
-
+    bot.send_message(
+        uid,
+        welcome_text,
+        reply_markup=main_menu(),
+        parse_mode="Markdown",
+        disable_web_page_preview=True
+    )
 @bot.message_handler(func=lambda m: m.text == "👤 حسابي")
 def my_account(m):
     uid = str(m.chat.id)
