@@ -550,36 +550,21 @@ user_modes = {}
 # --- [ الواجهات ] ---
 MENU_BUTTONS = [
     "🔍 المحلل الذكي", "🔍 تحليل العمله", "🔍 تحليل العملة",
-    "💱 محلل الفوركس والذهب", "👑 اشتراك VIP", "👤 حسابي"
+    "💱 محلل الفوركس والذهب", "👑 اشتراك VIP", "👤 حسابي",
+    "📖 التعليمات"
 ]
 
 def main_menu():
     m = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
     m.add("🔍 المحلل الذكي", "💱 محلل الفوركس والذهب")
     m.add("👑 اشتراك VIP", "👤 حسابي")
-    m.add("💬 الدعم والتعليمات")
+    m.add("📖 التعليمات")
     return m
 
-
-@bot.message_handler(func=lambda m: m.text == "💬 الدعم والتعليمات")
-def support_and_rules(m):
-    support_line = (
-        f"👤 للتواصل والدعم الفني: @{SUPPORT_USERNAME}"
-        if SUPPORT_USERNAME
-        else "👤 راسل المالك مباشرة في حال تأخر التفعيل أو وجود مشكلة في الإيصال."
-    )
-    msg = (
-        "📌 *التعليمات والدعم الفني*\n"
-        "━━━━━━━━━━━━━━\n"
-        "• المجاني: 5 تحليلات مدى الحياة.\n"
-        "• VIP (50$ / شهر): 5 تحليلات يومية + توصيات مفلترة.\n"
-        "• التفعيل اليدوي: أرسل صورة الإيصال بعد التحويل إلى المحفظة وانتظر تأكيد المالك.\n"
-        "• يُخصم العداد فقط عند نجاح التحليل.\n"
-        f"{support_line}\n\n"
-        f"{DISCLAIMER_TEXT}"
-    )
-    bot.send_message(m.chat.id, msg, parse_mode="Markdown")
-
+@bot.message_handler(func=lambda m: m.text == "📖 التعليمات")
+def how_to_use(m):
+    bot.send_message(m.chat.id, GUIDE_TEXT, parse_mode="Markdown")
+    
 @bot.message_handler(commands=['start'])
 def start_cmd(m):
     uid = str(m.chat.id)
